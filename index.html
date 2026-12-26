@@ -1670,23 +1670,45 @@
   var F = [['Original',1,1,1,0,0,0,0],['Fresh',1.25,1.08,1.03,0,.1,0,0],['Spring',1.2,1.05,1.05,-.01,.35,0,0],['Deep Green',1.15,1.14,.97,-.02,.25,0,0],['Autumn Gold',1.18,1.08,1.02,.05,0,.35,0],['Autumn Red',1.15,1.1,1,.03,0,0,.7],['Winter',.95,1.1,1.04,-.04,0,0,0],['Snow Blue',1.05,1.12,.98,-.08,0,0,0],['Vivid',1.4,1.12,1.02,0,.1,.1,0]];
   var MODES = ['SLOW x2','SUPER x4','NIGHT','PHOTO','VIDEO','PORTRAIT','PORTRAIT VIDEO','PRO'];
   var mode = 'PHOTO', fi = 0, power = 1, zoom = 1, ev = 0, blur = 1, facing = 'environment', stream, track, running = false, rec = null, frames = null, seg = null, segBusy = false, busy = false;
-  var attempt = 0, video = document.createElement('video'); video.muted = true; video.playsInline = true;
+  var smooth = 0, timer = 0, flash = 'off', counting = false, attempt = 0, video = document.createElement('video'); video.muted = true; video.playsInline = true;
   var root = h('div', 'position:fixed;inset:0;z-index:90;background:#000;display:none;flex-direction:column;direction:ltr', '', document.body);
   var top = h('div', 'display:flex;justify-content:space-between;padding:10px 16px', '', root);
   var stage = h('div', 'flex:1;min-height:0;position:relative;display:flex;justify-content:center;align-items:center;touch-action:none', '', root);
-  var view = h('canvas', 'max-width:100%;max-height:100%', '', stage);
+  var view = h('canvas', 'width:100%;height:100%;object-fit:contain', '', stage);
   var zooms = h('div', 'position:absolute;bottom:8px;display:flex;gap:8px', '', stage);
-  var tools = h('div', 'padding:4px 14px;font-size:11px;max-height:22dvh;overflow:auto', '', root);
+  var tools = h('div', 'padding:4px 14px;font-size:11px;max-height:24dvh;overflow:auto;display:none', '', root);
   var strip = h('div', 'display:flex;gap:6px;overflow-x:auto;padding:4px 10px;flex:none', '', root);
   var modes = h('div', 'display:flex;gap:18px;overflow-x:auto;padding:8px 20px;flex:none;font-size:12px;font-weight:700', '', root);
   var bottom = h('div', 'display:flex;justify-content:space-around;align-items:center;padding:8px 0 calc(14px + env(safe-area-inset-bottom))', '', root);
   function btn(text, parent, fn, css) { var b = h('button', 'background:rgba(40,40,44,.85);color:#fff;border:0;border-radius:999px;padding:8px 12px;flex:none;' + (css || ''), text, parent); b.onclick = fn; return b; }
   function slider(label, min, max, step, value, fn) { var w = h('label', 'display:block', label, tools), s = h('input', 'width:100%', '', w); s.type = 'range'; s.min = min; s.max = max; s.step = step; s.value = value; s.oninput = function () { fn(+s.value); }; }
   btn('✕', top, close); var info = h('span', 'color:#ffd60a;font-size:12px;align-self:center', '', top);
+  var tb = btn('⏱ Off', top, function () { timer = timer === 0 ? 3 : timer === 3 ? 10 : 0; tb.textContent = '⏱ ' + (timer ? timer + 's' : 'Off'); });
+  var fb = btn('⚡ Off', top, function () { flash = flash === 'off' ? 'on' : flash === 'on' ? 'auto' : 'off'; fb.textContent = '⚡ ' + flash.charAt(0).toUpperCase() + flash.slice(1); });
+  btn('⚙', top, function () { tools.style.display = tools.style.display === 'none' ? 'block' : 'none'; });
+  var count = h('div', 'position:absolute;font-size:90px;color:#fff;text-shadow:0 0 12px #000;pointer-events:none', '', stage);
+  var white = h('div', 'position:fixed;inset:0;background:#fff;display:none;z-index:95;pointer-events:none', '', document.body);
+  function dark() { var s = canvas(16, 16), x = s.getContext('2d'); x.drawImage(video, 0, 0, 16, 16); var d = x.getImageData(0, 0, 16, 16).data, sum = 0; for (var i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2]; return sum / 768 < 70; }
+  async function light(on) {
+    if (facing === 'user') { white.style.display = on ? 'block' : 'none'; return; }
+    if (!track || !track.getCapabilities || !track.getCapabilities().torch) { if (on) info.textContent = 'Flash not available here'; return; }
+    try { await track.applyConstraints({ advanced: [{ torch: on }] }); } catch (e) {}
+  }
+  async function shoot() {
+    if (!running || busy || counting) return;
+    if (rec || frames) { await capture(); light(false); return; }
+    counting = true;
+    var id = attempt;
+    for (var s = timer; s > 0; s--) { count.textContent = s; await new Promise(function (ok) { setTimeout(ok, 1000); }); if (id !== attempt) break; }
+    count.textContent = ''; counting = false;
+    if (id !== attempt || !running) return;
+    if (flash === 'on' || (flash === 'auto' && dark())) { await light(true); await new Promise(function (ok) { setTimeout(ok, 700); }); }
+    capture();
+  }
   var thumb = btn('Gallery', bottom, function () { if (thumb.dataset.url) window.open(thumb.dataset.url); });
   var shutter = btn('', bottom, shoot, 'width:70px;height:70px;border:4px solid #fff;background:#fff;box-shadow:inset 0 0 0 4px #000');
   btn('⟲', bottom, function () { if (rec || frames) return; facing = facing === 'user' ? 'environment' : 'user'; start(); }, 'font-size:20px');
-  [0.6, 1, 2, 5].forEach(function (z) { btn(z + '×', zooms, function () { setZoom(z); }); });
+  [0.6, 1, 2, 5, 10, 20].forEach(function (z) { btn(z + '×', zooms, function () { setZoom(z); }); });
   F.forEach(function (f, i) { btn(f[0], strip, function () { fi = i; mark(); }); });
   MODES.forEach(function (m) { btn(m, modes, function () { if (rec || frames || busy) return; var fps = /SLOW|SUPER/.test(mode) !== /SLOW|SUPER/.test(m); mode = m; panel(); if (fps) start(); }, 'background:none;padding:4px 0;white-space:nowrap'); });
   function mark() {
@@ -1697,6 +1719,7 @@
     tools.innerHTML = ''; mark();
     slider('Filter strength', 0, 1.5, 0.05, power, function (v) { power = v; });
     if (/PORTRAIT/.test(mode)) slider('Background blur', 0, 2, 0.1, blur, function (v) { blur = v; });
+    slider('Smooth (soft skin)', 0, 1, 0.05, smooth, function (v) { smooth = v; });
     slider('Exposure', -1, 1, 0.05, ev, function (v) { ev = v; });
     if (mode === 'PRO' && track && track.getCapabilities) {
       var cap = track.getCapabilities();
@@ -1708,7 +1731,7 @@
   }
   function setZoom(z) {
     var c = track && track.getCapabilities ? track.getCapabilities().zoom : null;
-    zoom = Math.max(c && c.min < 1 ? c.min : 1, Math.min(8, z));
+    zoom = Math.max(c && c.min < 1 ? c.min : 1, Math.min(20, z));
     var hw = c ? Math.max(c.min, Math.min(c.max, zoom)) : 1;
     if (c) track.applyConstraints({ advanced: [{ zoom: hw }] }).catch(function () {});
     view.digital = zoom / hw; info.textContent = zoom.toFixed(1) + '×';
@@ -1724,10 +1747,10 @@
     function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
     var pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}'));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 v;uniform sampler2D img,msk;uniform float zoom,mirror,blur,power,ev,night,sat,con,bri,warm,grn,yel,red;uniform vec2 px;' +
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 v;uniform sampler2D img,msk;uniform float zoom,mirror,blur,power,ev,night,sat,con,bri,warm,grn,yel,red;uniform vec2 px,tx;uniform float smo;' +
       'void main(){vec2 u=(v-.5)/zoom+.5;if(mirror>.5)u.x=1.-u.x;vec3 c=texture2D(img,u).rgb;' +
       'if(blur>0.){float a=smoothstep(.25,.75,texture2D(msk,u).a);vec3 s=vec3(0.);float w=0.;for(int i=0;i<48;i++){float f=float(i);vec2 q=u+vec2(cos(f*2.4),sin(f*2.4))*sqrt((f+.5)/48.)*blur*px;float k=max(.001,1.-texture2D(msk,q).a);vec3 t=texture2D(img,q).rgb;k*=1.+2.*pow(dot(t,vec3(.333)),5.);s+=t*k;w+=k;}c=mix(s/w,c,a);}' +
-      'if(night>.5)c=pow(c,vec3(.68));c*=pow(2.,ev);' +
+      'if(smo>0.){float sb=.5-.169*c.r-.331*c.g+.5*c.b,sr=.5+.5*c.r-.419*c.g-.081*c.b;if(sb>.3&&sb<.5&&sr>.52&&sr<.69){vec3 s=c;float w=1.;for(int i=0;i<16;i++){float f=float(i);vec3 t=texture2D(img,u+vec2(cos(f*2.4),sin(f*2.4))*sqrt(f+1.)*2.*tx).rgb;float k=max(0.,1.-length(t-c)*5.);s+=t*k;w+=k;}c=mix(c,s/w,smo);}}if(night>.5)c=pow(c,vec3(.68));c*=pow(2.,ev);' +
       'float y=dot(c,vec3(.299,.587,.114));float cb=.5-.169*c.r-.331*c.g+.5*c.b,cr=.5+.5*c.r-.419*c.g-.081*c.b;' +
       'float skin=smoothstep(.27,.31,cb)*(1.-smoothstep(.48,.52,cb))*smoothstep(.51,.54,cr)*(1.-smoothstep(.67,.71,cr));' +
       'vec3 o=vec3(y)+(c-y)*sat;o=(o-.5)*con+.5;o*=bri;o.r+=warm;o.b-=warm;' +
@@ -1738,7 +1761,7 @@
     gl.linkProgram(pr); gl.useProgram(pr);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    'img msk zoom mirror blur power ev night sat con bri warm grn yel red px'.split(' ').forEach(function (n) { U[n] = gl.getUniformLocation(pr, n); });
+    'img msk zoom mirror blur power ev night sat con bri warm grn yel red px tx smo'.split(' ').forEach(function (n) { U[n] = gl.getUniformLocation(pr, n); });
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     for (var i = 0; i < 2; i++) { tex[i] = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[i]); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(function (p) { gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE); }); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
     gl.uniform1i(U.img, 0); gl.uniform1i(U.msk, 1);
@@ -1752,7 +1775,7 @@
     upload(0, src); upload(1, mask);
     var vals2 = { zoom: view.digital || 1, mirror: facing === 'user' ? 1 : 0, blur: R > 0 ? 1 : 0, power: power, ev: ev, night: mode === 'NIGHT' ? 1 : 0, sat: f[1], con: f[2], bri: f[3], warm: f[4], grn: f[5], yel: f[6], red: f[7] };
     Object.keys(vals2).forEach(function (k) { gl.uniform1f(U[k], vals2[k]); });
-    gl.uniform2f(U.px, R / w, R / hh); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.uniform2f(U.px, R / w, R / hh); gl.uniform2f(U.tx, 1.5 / 1000, 1.5 / 1000 * w / hh); gl.uniform1f(U.smo, smooth); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   function segment() {
     if (!/PORTRAIT/.test(mode) || segBusy || typeof SelfieSegmentation === 'undefined') return;
@@ -1786,7 +1809,7 @@
     if (!navigator.mediaDevices || !window.isSecureContext) { info.textContent = 'Camera needs an https link'; return; }
     try {
       var slow = /SLOW|SUPER/.test(mode);
-      var tries = [{ facingMode: facing, width: { ideal: slow ? 1280 : 1920 }, height: { ideal: slow ? 720 : 1080 }, frameRate: { ideal: slow ? 120 : 30 } }, { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, { facingMode: facing }, true];
+      var tries = [{ facingMode: facing, width: { ideal: slow ? 1280 : 1920 }, height: { ideal: slow ? 720 : 1440 }, frameRate: { ideal: slow ? 120 : 30 } }, { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 } }, { facingMode: facing }, true];
       var mine = ++attempt, got = null;
       for (var n = 0; n < tries.length && !got; n++) {
         await new Promise(function (ok) { setTimeout(ok, 350); });
@@ -1835,7 +1858,7 @@
     });
     list.forEach(function (f) { f.b.close(); }); busy = false;
   }
-  async function shoot() {
+  async function capture() {
     if (!running || busy) return;
     if (/SLOW|SUPER/.test(mode)) {
       if (!frames) { frames = []; shutter.style.background = '#ff3b30'; return; }
@@ -1849,7 +1872,7 @@
       rec = recorder(s, function (b, ext) { if (mic) mic.stop(); save(b, 'IBW_' + Date.now() + '.' + ext); });
       shutter.style.background = '#ff3b30'; return;
     }
-    function snap() { view.toBlob(function (b) { save(b, 'IBW_' + Date.now() + '.jpg'); busy = false; last = -1; }, 'image/jpeg', 0.95); }
+    function snap() { view.toBlob(function (b) { save(b, 'IBW_' + Date.now() + '.jpg'); busy = false; last = -1; light(false); }, 'image/jpeg', 0.95); }
     busy = true;
     if (mode !== 'NIGHT' && window.ImageCapture) {
       try { /* full sensor photo through the same filter */
