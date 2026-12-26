@@ -1,9 +1,9 @@
 /* IBW Studio offline support */
-var CACHE = 'ibw-offline-1';
+var CACHE = 'ibw-offline-2';
 self.addEventListener('install', function (e) {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(function (c) {
-    return c.addAll(['./', 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js']);
+    return Promise.all(['./', 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js'].map(function (u) { return c.add(u).catch(function () {}); }));
   }));
 });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
@@ -17,8 +17,13 @@ self.addEventListener('fetch', function (e) {
     });
   }
   if (url.origin === location.origin) {
-    /* the app itself: newest version when online, saved copy when offline */
-    e.respondWith(fromNet().catch(function () { return caches.match(req, { ignoreSearch: true }).then(function (r) { return r || caches.match('./'); }); }));
+    /* open the saved copy at once, then refresh it quietly for next time */
+    var saved = caches.open(CACHE).then(function (c) {
+      return c.match(req, { ignoreSearch: true }).then(function (r) { return r || (req.mode === 'navigate' ? c.match('./') : r); });
+    });
+    var net = fromNet();
+    e.waitUntil(net.catch(function () {}));
+    e.respondWith(saved.then(function (r) { return r || net.catch(function () { return caches.match(req, { ignoreSearch: true }); }); }));
   } else {
     e.respondWith(caches.match(req).then(function (r) { return r || fromNet(); }));
   }
