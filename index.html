@@ -1866,5 +1866,9 @@
   document.addEventListener('visibilitychange', function () { if (document.hidden && root.style.display !== 'none') close(); });
 })();
 </script>
+<script>
+/* iw-offline */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+</script>
 </body>
 </html>
